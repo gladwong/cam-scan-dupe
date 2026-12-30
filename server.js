@@ -6,13 +6,15 @@ const https = require('https');
 const os = require('os');
 const path = require('path');
 const { loadCert } = require('./lib/cert');
-const { buildPdf } = require('./lib/pdf');
+const { buildPdf } = require('./public/pdf');
 const { Store, HttpError } = require('./lib/store');
 
 const PUBLIC = path.join(__dirname, 'public');
 const STATIC = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/local.js': ['local.js', 'text/javascript; charset=utf-8'],
+  '/pdf.js': ['pdf.js', 'text/javascript; charset=utf-8'],
   '/cv.js': ['cv.js', 'text/javascript; charset=utf-8'],
   '/worker.js': ['worker.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
@@ -162,7 +164,9 @@ function createHandler({ store, pin, secret, secure }) {
       const entry = STATIC[url.pathname];
       if (!entry || !['GET', 'HEAD'].includes(req.method)) throw new HttpError(404, 'Not found');
       res.writeHead(200, { 'Content-Type': entry[1], 'Cache-Control': 'no-cache' });
-      res.end(fs.readFileSync(path.join(PUBLIC, entry[0])));
+      const file = fs.readFileSync(path.join(PUBLIC, entry[0]));
+      // The marker tells the page to store scans here rather than on the phone.
+      res.end(url.pathname === '/' ? file.toString().replace('<html', '<html data-server') : file);
     } catch (e) {
       if (!(e instanceof HttpError)) console.error(e);
       if (res.headersSent) return res.destroy();

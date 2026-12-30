@@ -1,8 +1,21 @@
 # Cam Scan
 
-A document scanner for iPhone that you host on your own computer. The phone opens it in Safari; scans are saved to a folder on the computer and never leave your network.
+A document scanner for iPhone. Use it either way:
 
-## Start
+- **Installed app:** put it on the Home Screen. Works offline, and scans stay on the phone.
+- **From your computer:** run `server.js` and open it in Safari. Scans are saved in a folder on the computer.
+
+## Install on an iPhone
+
+Host the `public` folder on any static HTTPS site (GitHub Pages, Cloudflare Pages, Netlify). There is no build step, and only the app's code is hosted, never your scans. Then:
+
+1. Open the site in Safari on the iPhone.
+2. Tap **Share → Add to Home Screen**.
+3. Open Cam Scan from its icon and allow the camera.
+
+Deleting the icon deletes its scans, and there is no automatic backup, so share anything important to Files. Updates arrive the next time the app opens online.
+
+## Run from your computer
 
 Needs [Node.js](https://nodejs.org) 18 or newer. There is nothing to install.
 
@@ -28,7 +41,7 @@ If the page doesn't load, allow Node through the computer's firewall (on Windows
 
 There is no OCR, but iOS Live Text can select text in shared images.
 
-## Options
+## Options (computer mode)
 
 | Flag | Effect |
 | --- | --- |

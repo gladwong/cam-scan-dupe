@@ -1,5 +1,8 @@
 'use strict';
 const app = document.getElementById('app');
+// Served by server.js, scans are kept on the computer. Hosted anywhere else, they stay on the phone.
+const LOCAL = !('server' in document.documentElement.dataset);
+const HOME = LOCAL ? 'this phone' : 'your computer';
 const FILTERS = [['magic', 'Color'], ['gray', 'Gray'], ['bw', 'B&W'], ['original', 'Original']];
 const FULL = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }];
 const ORIGINAL_SIDE = 3200; // longest side kept for the untouched photo
@@ -58,7 +61,9 @@ const run = (fn) => async (event) => {
   try { await fn(event); } catch (e) { if (e.status !== 401) toast(e.message); } finally { if (button) button.disabled = false; }
 };
 
-async function api(path, { method = 'GET', body, blob } = {}) {
+async function api(path, options = {}) {
+  if (LOCAL) return LocalStore.api(path, options);
+  const { method = 'GET', body, blob } = options;
   let res;
   try {
     res = await fetch(`/api${path}`, {
@@ -75,7 +80,36 @@ async function api(path, { method = 'GET', body, blob } = {}) {
   return data;
 }
 
+async function fetchBlob(url) {
+  const res = await fetch(url).catch(() => null);
+  if (!res?.ok) throw new Error('Couldn’t load that page');
+  return res.blob();
+}
 const pageUrl = (docId, page, kind) => `/api/docs/${docId}/pages/${page.id}/${kind}?v=${page.v}`;
+const pageBlob = (docId, page, kind) => (LOCAL ? LocalStore.pageBlob(docId, page, kind) : fetchBlob(pageUrl(docId, page, kind)));
+const pdfBlob = (doc, size) => (LOCAL ? LocalStore.pdf(doc, size) : fetchBlob(`/api/docs/${doc.id}/pdf?size=${size}`));
+
+// Stored scans are read only when scrolled into view, so long documents don't exhaust memory.
+const lazy = new IntersectionObserver((entries) => {
+  for (const { target, isIntersecting } of entries) {
+    if (!isIntersecting) continue;
+    lazy.unobserve(target);
+    target.load();
+  }
+}, { rootMargin: '300px' });
+function scanImage(docId, page) {
+  if (!LOCAL) return el('img', { src: pageUrl(docId, page, 'scan'), alt: '', loading: 'lazy' });
+  const img = el('img', { alt: '' });
+  img.load = async () => {
+    const blob = await pageBlob(docId, page, 'scan').catch(() => null);
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    img.onload = img.onerror = () => URL.revokeObjectURL(url);
+    img.src = url;
+  };
+  lazy.observe(img);
+  return img;
+}
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const newPageId = () => [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
@@ -112,7 +146,7 @@ const askName = (value) => openDialog((close) => {
 
 /* ---------- images ---------- */
 
-const worker = new Worker('/worker.js');
+const worker = new Worker('worker.js');
 const jobs = new Map();
 let jobId = 0;
 worker.onmessage = ({ data }) => {
@@ -129,14 +163,14 @@ function work(op, image, options) {
   });
 }
 
-async function loadImage(src) {
-  const url = typeof src === 'string' ? src : URL.createObjectURL(src);
+async function loadImage(blob) {
+  const url = URL.createObjectURL(blob);
   try {
     const img = new Image();
     img.src = url;
     await img.decode();
     return img;
-  } catch { throw new Error('That image couldn’t be opened'); } finally { if (url !== src) URL.revokeObjectURL(url); }
+  } catch { throw new Error('That image couldn’t be opened'); } finally { URL.revokeObjectURL(url); }
 }
 
 // Draws an image, video or canvas no larger than maxSide.
@@ -304,7 +338,7 @@ async function showLibrary(current) {
     const found = docs.filter((d) => d.name.toLowerCase().includes(term));
     list.replaceChildren(...found.map((d) => el('li', {},
       el('button', { type: 'button', className: 'doc', onclick: () => go(`/doc/${d.id}`) },
-        d.pages[0] ? el('img', { src: pageUrl(d.id, d.pages[0], 'scan'), alt: '', loading: 'lazy' }) : el('span', { className: 'blank' }),
+        d.pages[0] ? scanImage(d.id, d.pages[0]) : el('span', { className: 'blank' }),
         el('span', {}, el('b', {}, d.name),
           el('span', { className: 'meta' }, `${plural(d.pages.length, 'page')} · ${new Date(d.updated).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`))),
       iconButton('more', `Options for ${d.name}`, run(() => documentMenu(d))))));
@@ -312,9 +346,13 @@ async function showLibrary(current) {
     nothing.hidden = !!found.length;
     nothing.replaceChildren(...(docs.length ? [`Nothing named “${search.value.trim()}”`] : [el('b', {}, 'No scans yet'), 'Tap Scan and point your camera at a page.']));
   }
+  // Safari and the Home Screen app keep separate storage, so ask people to install before scanning.
+  const install = LOCAL && navigator.standalone === false && el('div', { className: 'install' },
+    el('b', {}, 'Install the app first'),
+    'In Safari, tap Share, then “Add to Home Screen”. Open it from the new icon. Scans made here in Safari won’t move over.');
   search.hidden = !docs.length;
   draw();
-  show(el('div', { className: 'page' }, el('h1', {}, 'Scans'), search, list, nothing,
+  show(el('div', { className: 'page' }, el('h1', {}, 'Scans'), install, search, list, nothing,
     el('div', { className: 'dock' }, el('button', { type: 'button', className: 'primary', onclick: () => go('/camera') }, icon('camera'), 'Scan'))));
 }
 
@@ -331,7 +369,7 @@ async function documentMenu(doc) {
     await api(`/docs/${doc.id}`, { method: 'PATCH', body: { name } });
     return route();
   }
-  if (choice === 'delete' && await confirmDelete('Delete this document?', `“${doc.name}” and its ${plural(doc.pages.length, 'page')} will be removed from your computer.`)) {
+  if (choice === 'delete' && await confirmDelete('Delete this document?', `“${doc.name}” and its ${plural(doc.pages.length, 'page')} will be removed from ${HOME}.`)) {
     await api(`/docs/${doc.id}`, { method: 'DELETE' });
     if (location.hash.length > 2) location.replace('#/'); else await route();
   }
@@ -352,11 +390,8 @@ function shareDialog(doc) {
     const safe = doc.name.replace(/[\\/:*?"<>|]/g, '-');
 
     // Files are fetched before the tap: Safari only opens its share sheet directly from a tap.
-    const get = async (url, name, type) => {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error('Couldn’t prepare the files');
-      return new File([await res.blob()], name, { type });
-    };
+    const named = (blob, name, type) => new File([blob], name, { type });
+    let link = null;
     const arm = async (button, load) => {
       const mine = ticket;
       button.disabled = true;
@@ -369,13 +404,19 @@ function shareDialog(doc) {
       } catch (e) { toast(e.message); }
     };
     const prepare = () => {
-      ticket++;
-      const url = `/api/docs/${doc.id}/pdf?size=${size.value}`;
-      download.href = `${url}&download`;
-      if (canShare) arm(sharePdf, async () => [await get(url, `${safe}.pdf`, 'application/pdf')]);
+      const mine = ++ticket;
+      const pdf = pdfBlob(doc, size.value);
+      if (canShare) arm(sharePdf, async () => [named(await pdf, `${safe}.pdf`, 'application/pdf')]);
+      if (!LOCAL) { download.href = `/api/docs/${doc.id}/pdf?size=${size.value}&download`; return pdf.catch(() => {}); }
+      return pdf.then((blob) => {
+        if (mine !== ticket) return;
+        if (link) URL.revokeObjectURL(link);
+        link = URL.createObjectURL(blob);
+        download.href = link; download.download = `${safe}.pdf`;
+      }, (e) => toast(e.message));
     };
     prepare();
-    if (canShare) arm(shareImages, () => Promise.all(doc.pages.map((p, i) => get(pageUrl(doc.id, p, 'scan'), `${safe} ${i + 1}.jpg`, 'image/jpeg'))));
+    if (canShare) arm(shareImages, () => Promise.all(doc.pages.map(async (p, i) => named(await pageBlob(doc.id, p, 'scan'), `${safe} ${i + 1}.jpg`, 'image/jpeg'))));
     return [el('h2', {}, 'Share'), el('p', {}, plural(doc.pages.length, 'page')), size,
       el('div', { className: 'stack' }, canShare && sharePdf, canShare && shareImages, download,
         el('button', { type: 'button', className: 'plain', onclick: () => close(null) }, 'Cancel'))];
@@ -416,7 +457,7 @@ async function showDocument(docId, current) {
         back.disabled = i === 0; next.disabled = i === doc.pages.length - 1;
         return el('div', { className: 'sheet-page' },
           el('button', { type: 'button', 'aria-label': `Edit page ${i + 1}`, onclick: () => go(`/edit/${docId}/${p.id}`) },
-            el('img', { src: pageUrl(docId, p, 'scan'), alt: '', loading: 'lazy' })),
+            scanImage(docId, p)),
           !p.auto && el('span', { className: 'badge' }, 'Check crop'),
           arranging ? el('div', { className: 'tools' }, back, iconButton('trash', `Delete page ${i + 1}`, remove(p, i)), next)
             : el('div', { className: 'num' }, String(i + 1)));
@@ -557,6 +598,7 @@ function showCamera(docId) {
       el('button', { type: 'button', className: 'primary', onclick: () => native.input.click() }, icon('camera'), 'Open iOS camera')));
   }
 
+  if (LOCAL) navigator.storage?.persist?.().catch(() => {});
   drawButtons();
   show(el('div', { className: 'dark' },
     el('div', { className: 'bar' }, iconButton('close', 'Close camera', () => (session.count ? run(finish)() : go(docId ? `/doc/${docId}` : '/'))), autoButton, el('div', { className: 'end' }, count)),
@@ -573,7 +615,7 @@ async function showEditor(docId, pageId, current) {
   const doc = await api(`/docs/${docId}`);
   const page = doc.pages.find((p) => p.id === pageId);
   if (!page) throw Object.assign(new Error('Page not found'), { status: 404 });
-  const photo = toCanvas(await loadImage(pageUrl(docId, page, 'orig')), ORIGINAL_SIDE);
+  const photo = toCanvas(await loadImage(await pageBlob(docId, page, 'orig')), ORIGINAL_SIDE);
   if (!current()) return release(photo);
   const small = toCanvas(photo, 1100), tiny = toCanvas(photo, 260);
 
@@ -710,4 +752,5 @@ async function showEditor(docId, pageId, current) {
   setMode(mode);
 }
 
+if (LOCAL && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 route();

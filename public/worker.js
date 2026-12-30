@@ -1,5 +1,5 @@
 'use strict';
-importScripts('/cv.js');
+importScripts('cv.js');
 self.onmessage = ({ data: { id, op, image, options } }) => {
   try {
     if (op === 'detect') return self.postMessage({ id, result: self.CV.detectDocument(image) });

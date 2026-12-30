@@ -1,0 +1,12 @@
+{
+  "name": "cam-scan-dupe",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Self-hosted document scanner for iPhone, served from your own computer",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=18" }
+}

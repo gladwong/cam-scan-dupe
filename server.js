@@ -1,6 +1,7 @@
 'use strict';
 const crypto = require('crypto');
 const fs = require('fs');
+const { spawn } = require('child_process');
 const http = require('http');
 const https = require('https');
 const os = require('os');
@@ -21,6 +22,7 @@ const STATIC = {
   '/icon.png': ['icon.png', 'image/png'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
 };
+for (const f of fs.readdirSync(path.join(PUBLIC, 'fonts')).filter((n) => n.endsWith('.woff2'))) STATIC[`/fonts/${f}`] = [`fonts/${f}`, 'font/woff2'];
 const MAX_IMAGE = 30 * 1024 * 1024;
 const MAX_JSON = 64 * 1024;
 
@@ -176,7 +178,13 @@ function createHandler({ store, pin, secret, secure }) {
   };
 }
 
-function start({ dataDir, port, plain }) {
+function openBrowser(url) {
+  const [cmd, args] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]]
+    : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+  spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => console.log(`  Open ${url} in your browser.`)).unref();
+}
+
+function start({ dataDir, port, plain, open }) {
   fs.mkdirSync(dataDir, { recursive: true });
   const config = loadConfig(dataDir);
   const store = new Store(path.join(dataDir, 'scans'));
@@ -192,8 +200,12 @@ function start({ dataDir, port, plain }) {
   } else {
     const tls = loadCert(dataDir, ['localhost', '127.0.0.1', ...ips]);
     https.createServer(tls, handler).on('error', fail).listen(port + 1);
-    // The easy-to-type address just forwards to the HTTPS one.
+    // Browsers trust localhost without HTTPS, so this computer skips the certificate warning.
+    // Everyone else is forwarded to the HTTPS address.
+    const local = createHandler({ store, ...config, secure: false });
+    const loopback = /^(::1|(::ffff:)?127\.)/;
     http.createServer((req, res) => {
+      if (loopback.test(req.socket.remoteAddress) && /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host || '')) return local(req, res);
       const host = (req.headers.host || 'localhost').replace(/:\d+$/, '');
       if (!/^[\w.-]+$/.test(host)) { res.writeHead(400); return res.end(); }
       res.writeHead(302, { Location: `https://${host}:${port + 1}/` });
@@ -207,7 +219,8 @@ function start({ dataDir, port, plain }) {
   console.log(`  On this computer       http://localhost:${port}`);
   console.log(`\n  PIN                    ${config.pin}`);
   console.log(`  Scans are saved in     ${path.join(dataDir, 'scans')}\n`);
-  if (!plain) console.log('  Safari will warn about the certificate: tap Show Details, then "visit this website".\n');
+  if (!plain) console.log('  iPhone Safari will warn about the certificate: tap Show Details, then "visit this website".\n');
+  if (open) openBrowser(`http://localhost:${port}`);
 }
 
 if (require.main === module) {
@@ -218,7 +231,7 @@ if (require.main === module) {
     console.error('--port must be a number from 1 to 65534');
     process.exit(1);
   }
-  start({ port, plain: args.includes('--http'), dataDir: path.resolve(option('--data', path.join(__dirname, 'data'))) });
+  start({ port, plain: args.includes('--http'), open: args.includes('--open'), dataDir: path.resolve(option('--data', path.join(__dirname, 'data'))) });
 }
 
 module.exports = { createHandler };

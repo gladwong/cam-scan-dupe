@@ -318,7 +318,7 @@ function showLogin() {
   };
   input.addEventListener('input', () => { if (input.value.length === 6) submit(); });
   show(el('form', { className: 'login', onsubmit: submit },
-    el('img', { src: '/icon.png', alt: '' }), el('h1', {}, 'Enter PIN'),
+    el('img', { src: 'icon.png', alt: '' }), el('h1', {}, 'Enter PIN'),
     el('p', { className: 'meta' }, 'It’s shown in the window running Cam Scan on your computer.'),
     input, error));
   input.focus();
@@ -352,7 +352,10 @@ async function showLibrary(current) {
     'In Safari, tap Share, then “Add to Home Screen”. Open it from the new icon. Scans made here in Safari won’t move over.');
   search.hidden = !docs.length;
   draw();
-  show(el('div', { className: 'page' }, el('h1', {}, 'Scans'), install, search, list, nothing,
+  show(el('div', { className: 'page' }, 
+    el('div', { className: 'brand' }, el('span', {}, 'GW'), el('span', {}, 'Cam Scan')),
+    el('div', { className: 'hero' }, el('h1', {}, 'Scans'), el('p', { className: 'tagline' }, 'Paper in. PDF out.')),
+    install, el('div', { className: 'label' }, el('b', {}, String(docs.length).padStart(2, '0')), docs.length === 1 ? 'Document' : 'Documents'), search, list, nothing,
     el('div', { className: 'dock' }, el('button', { type: 'button', className: 'primary', onclick: () => go('/camera') }, icon('camera'), 'Scan'))));
 }
 
@@ -554,8 +557,8 @@ function showCamera(docId) {
     ctx.beginPath();
     quad.forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo'](p.x * vw, p.y * vh));
     ctx.closePath();
-    ctx.fillStyle = 'rgba(255,201,77,.2)'; ctx.fill();
-    ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.strokeStyle = '#ffc94d'; ctx.stroke();
+    ctx.fillStyle = 'rgba(255,90,31,.16)'; ctx.fill();
+    ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.strokeStyle = '#ff5a1f'; ctx.stroke();
   }
 
   async function watch() {
@@ -684,7 +687,7 @@ async function showEditor(docId, pageId, current) {
     ctx.beginPath(); ctx.rect(f.x, f.y, f.w, f.h); trace();
     ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.fill('evenodd');
     ctx.beginPath(); trace();
-    ctx.lineWidth = 2.5; ctx.strokeStyle = '#ffc94d'; ctx.stroke();
+    ctx.lineWidth = 2.5; ctx.strokeStyle = '#ff5a1f'; ctx.stroke();
     pts.forEach((p) => {
       ctx.beginPath(); ctx.arc(p.x, p.y, 11, 0, 7);
       ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 3; ctx.stroke();

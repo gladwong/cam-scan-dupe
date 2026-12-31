@@ -1,7 +1,8 @@
 'use strict';
 // Keeps the installed app working offline. Scans live in IndexedDB, not here.
 const CACHE = 'cam-scan-shell';
-const SHELL = ['./', 'app.js', 'cv.js', 'local.js', 'pdf.js', 'worker.js', 'style.css', 'icon.png', 'manifest.webmanifest'];
+const SHELL = ['./', 'app.js', 'cv.js', 'local.js', 'pdf.js', 'worker.js', 'style.css', 'icon.png', 'manifest.webmanifest',
+  'fonts/anton.woff2', 'fonts/bebas-neue.woff2', 'fonts/cormorant.woff2', 'fonts/cormorant-italic.woff2', 'fonts/inter-400.woff2', 'fonts/inter-500.woff2'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));

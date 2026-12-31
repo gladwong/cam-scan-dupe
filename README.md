@@ -20,8 +20,12 @@ Deleting the icon deletes its scans, and there is no automatic backup, so share 
 Needs [Node.js](https://nodejs.org) 18 or newer. There is nothing to install.
 
 ```
-node server.js
+node server.js --open
 ```
+
+Or double-click `start-windows.bat` (Windows) or `start-mac.command` (Mac). Your browser opens at `http://localhost:8080`; enter the PIN from the window that appears.
+
+To use it from an iPhone:
 
 1. Put the iPhone and the computer on the same Wi-Fi.
 2. Open the `http://192.168.x.x:8080` address it prints in Safari.
@@ -45,6 +49,7 @@ There is no OCR, but iOS Live Text can select text in shared images.
 
 | Flag | Effect |
 | --- | --- |
+| `--open` | Open the app in this computer's browser. |
 | `--port 9000` | Use another port. HTTPS uses the next one up (default 8080 and 8081). |
 | `--data /path` | Store scans, PIN and certificate elsewhere (default `./data`). |
 | `--http` | No HTTPS and no certificate warning, but also no live camera (the iOS camera button still works), no share sheet, and traffic is unencrypted. |
@@ -56,3 +61,7 @@ To change the PIN, edit `data/config.json` and restart; every device is signed o
 ```
 npm test
 ```
+
+## Credits
+
+Fonts (Anton, Bebas Neue, Cormorant Garamond, Inter) are under the SIL Open Font License; see `public/fonts/LICENSES.txt`.

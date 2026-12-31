@@ -1,11 +1,16 @@
+/* Look borrowed from gladwong.github.io: dotted black paper, condensed headlines, orange only on actions. */
+@font-face { font-family: Anton; src: url(fonts/anton.woff2) format('woff2'); font-display: swap; }
+@font-face { font-family: 'Bebas Neue'; src: url(fonts/bebas-neue.woff2) format('woff2'); font-display: swap; }
+@font-face { font-family: 'Cormorant Garamond'; src: url(fonts/cormorant.woff2) format('woff2'); font-display: swap; }
+@font-face { font-family: 'Cormorant Garamond'; font-style: italic; src: url(fonts/cormorant-italic.woff2) format('woff2'); font-display: swap; }
+@font-face { font-family: Inter; font-weight: 400; src: url(fonts/inter-400.woff2) format('woff2'); font-display: swap; }
+@font-face { font-family: Inter; font-weight: 500 700; src: url(fonts/inter-500.woff2) format('woff2'); font-display: swap; }
 :root {
-  color-scheme: light dark;
-  --bg: #f3f5f4; --card: #fff; --ink: #17201d; --soft: #5b6864; --line: #dde3e0;
-  --accent: #0b7a5b; --on-accent: #fff; --danger: #c2321f; --mark: #ffc94d;
+  color-scheme: dark;
+  --bg: #0a0a0a; --card: #121211; --ink: #edeae4; --soft: #c6c1b8; --line: rgba(237,234,228,.16); --faint: rgba(237,234,228,.1);
+  --accent: #ff5a1f; --on-accent: #0a0a0a; --danger: #ff5a1f; --mark: #ff5a1f;
+  --display: 'Bebas Neue', Impact, sans-serif; --poster: Anton, 'Bebas Neue', Impact, sans-serif; --serif: 'Cormorant Garamond', Georgia, serif;
   --top: env(safe-area-inset-top, 0px); --bottom: env(safe-area-inset-bottom, 0px);
-}
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #101413; --card: #1b2220; --ink: #eef3f1; --soft: #9aa8a3; --line: #2c3633; --accent: #4cc79f; --on-accent: #06251b; --danger: #ff8573; }
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
@@ -104,3 +109,84 @@ dialog .danger { background: var(--danger); color: var(--bg); }
 #toast { position: fixed; left: 50%; bottom: calc(var(--bottom) + 130px); transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); background: #17201d; color: #fff; border: 1px solid #44524d; border-radius: 14px; padding: 6px 18px; min-height: 44px; display: flex; align-items: center; gap: 12px; z-index: 9; }
 #toast button { color: var(--mark); font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { .flash { display: none; } }
+
+/* ---------- gladwong.github.io look ---------- */
+body { font-family: Inter, -apple-system, system-ui, sans-serif; font-size: 16px; -webkit-font-smoothing: antialiased; }
+body::before { content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: radial-gradient(circle, rgba(237,234,228,.2) 1px, transparent 1.6px) 0 0 / 24px 24px; }
+html { background: var(--bg); } body { background: none; }
+::selection { background: var(--accent); color: var(--bg); }
+.page { max-width: 1080px; position: relative; padding-left: 24px; padding-right: 24px; }
+
+h1 { font: 400 clamp(52px, 10vw, 104px)/.98 var(--poster); letter-spacing: .01em; text-transform: uppercase; margin: 18px 0 22px; }
+.hero h1 { font-size: clamp(104px, 31vw, 230px); line-height: .9; margin: 26px 0 14px; }
+.tagline { font: italic 400 25px/1.25 var(--serif); margin: 0 0 34px; }
+.brand { display: flex; align-items: center; justify-content: space-between; font: 400 21px/1 var(--display); letter-spacing: .16em; min-height: 44px; }
+.brand span:last-child { font: 500 12px/1 Inter, sans-serif; letter-spacing: .18em; text-transform: uppercase; color: var(--soft); }
+.label { display: flex; align-items: center; gap: 18px; font-size: 12px; letter-spacing: .22em; text-transform: uppercase; margin: 0 0 18px; }
+.label b { font: 400 17px/1 var(--display); letter-spacing: .1em; }
+.label::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+
+.primary, dialog .stack button, dialog .stack a { border-radius: 99px; font-size: 13px; font-weight: 500; letter-spacing: .16em; text-transform: uppercase; }
+.primary { min-height: 54px; transition: box-shadow .3s; }
+.second { background: var(--card); color: var(--ink); border: 1px solid var(--line); }
+.link { color: var(--ink); font-size: 13px; font-weight: 500; letter-spacing: .14em; text-transform: uppercase; }
+.dark .bar > .link:last-child, .dark .end .link { color: var(--accent); }
+.dark .bar > span { font-size: 13px; letter-spacing: .14em; text-transform: uppercase; }
+.field { border-radius: 0; border: 0; border-bottom: 1px solid var(--line); background: transparent; padding: 0 2px; min-height: 52px; }
+.field:focus { outline: 0; border-color: var(--accent); }
+select.field { background: var(--card); }
+
+.docs { background: none; border-radius: 0; margin-top: 10px; overflow: visible; counter-reset: doc; }
+.docs li { counter-increment: doc; border-bottom: 1px solid var(--line); }
+.docs li + li { border-top: 0; }
+.doc { padding: 18px 0; gap: 18px; }
+.doc::before { content: counter(doc, decimal-leading-zero); font: 400 17px/1 var(--display); letter-spacing: .08em; color: var(--soft); width: 22px; }
+.doc img, .doc .blank { border-radius: 0; border: 0; width: 60px; height: 78px; }
+.doc b { font: 400 27px/1.1 var(--display); letter-spacing: .02em; }
+.meta { font-size: 14px; }
+.empty { text-align: left; padding: 6px 0; font: 400 25px/1.3 var(--serif); }
+.empty b { font: 400 42px/1 var(--display); margin-bottom: 8px; }
+.install { background: var(--card); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 0; margin-bottom: 30px; color: var(--soft); }
+.install b { font: 400 25px/1.2 var(--display); letter-spacing: .03em; color: var(--ink); }
+
+.pages { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 26px 16px; }
+.sheet-page > button, .sheet-page .working { border-radius: 0; }
+.sheet-page > button { transition: border-color .3s; }
+.sheet-page .num { justify-content: flex-start; font: 400 18px/1 var(--display); letter-spacing: .1em; min-height: 34px; }
+.badge { border-radius: 99px; left: 10px; top: 10px; color: var(--bg); padding: 3px 11px; }
+
+.login { max-width: 380px; }
+.login img { border: 1px solid var(--line); }
+.login h1 { margin-bottom: 10px; }
+.login .field { font: 400 44px/1 var(--display); letter-spacing: .35em; text-align: left; min-height: 70px; }
+
+.dark { background: var(--bg); color: var(--ink); --accent: #ff5a1f; --on-accent: #0a0a0a; }
+.shutter { background: var(--accent); border-color: var(--bg); box-shadow: 0 0 0 2px var(--ink); }
+.shutter:active { background: #d94410; }
+.pill { font-size: 13px; letter-spacing: .14em; text-transform: uppercase; border: 1px solid var(--line); }
+.pill[aria-pressed=true], .badge { color: var(--bg); }
+.hint { background: rgba(10,10,10,.8); border: 1px solid var(--line); font-size: 14px; }
+.tabs { background: var(--card); border: 1px solid var(--line); border-radius: 99px; }
+.tabs button { border-radius: 99px; font-size: 13px; letter-spacing: .14em; text-transform: uppercase; font-weight: 500; }
+.tabs [aria-pressed=true] { background: var(--ink); color: var(--bg); }
+.filters canvas { border-radius: 0; }
+
+dialog { background: #161615; border-top: 1px solid var(--line); border-radius: 0; }
+dialog h2 { font: 400 38px/1 var(--display); letter-spacing: .01em; }
+dialog .plain { background: none; border: 1px solid var(--line); }
+#toast { background: #161615; border-color: var(--line); color: var(--ink); border-radius: 0; border-left: 3px solid var(--accent); }
+
+@media (hover: hover) {
+  .primary:hover { box-shadow: 0 0 34px rgba(255,90,31,.35); }
+  .second:hover { box-shadow: none; border-color: var(--ink); }
+  .link:hover, .doc:hover b { color: var(--accent); }
+  .sheet-page > button:hover { border-color: var(--accent); }
+}
+@media (min-width: 700px) { /* sheets become centred dialogs on a computer */
+  dialog { margin: auto; border: 1px solid var(--line); padding: 30px; }
+  .pages { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+  .hero { display: grid; grid-template-columns: 1fr auto; align-items: end; }
+  .hero .tagline { text-align: right; max-width: 260px; }
+}
+.page > h1 { font-size: clamp(42px, 6.5vw, 72px); }
+@media (hover: hover) and (pointer: fine) { .controls .side:last-child { visibility: hidden; } } /* the iOS camera button means nothing on a computer */

@@ -235,6 +235,33 @@
     return ratio > simple / 1.6 && ratio < simple * 1.6 ? ratio : simple;
   }
 
+  // Bicubic (Catmull-Rom) sampling: visibly crisper than bilinear for text.
+  function warpSmooth(data, w, h, m, ow, oh) {
+    const out = new Uint8ClampedArray(ow * oh * 4), wx = new Float32Array(4), wy = new Float32Array(4), xs = new Int32Array(4);
+    const weights = (t, a) => {
+      a[0] = ((-0.5 * t + 1) * t - 0.5) * t; a[1] = (1.5 * t - 2.5) * t * t + 1;
+      a[2] = ((-1.5 * t + 2) * t + 0.5) * t; a[3] = (0.5 * t - 0.5) * t * t;
+    };
+    for (let y = 0, o = 0; y < oh; y++) for (let x = 0; x < ow; x++, o += 4) {
+      const u = (x + 0.5) / ow, v = (y + 0.5) / oh, z = m[6] * u + m[7] * v + 1;
+      const sx = Math.min(w - 1, Math.max(0, (m[0] * u + m[1] * v + m[2]) / z - 0.5));
+      const sy = Math.min(h - 1, Math.max(0, (m[3] * u + m[4] * v + m[5]) / z - 0.5));
+      const x0 = sx | 0, y0 = sy | 0;
+      weights(sx - x0, wx); weights(sy - y0, wy);
+      for (let i = 0; i < 4; i++) xs[i] = Math.min(w - 1, Math.max(0, x0 - 1 + i)) * 4;
+      let r = 0, g = 0, b = 0;
+      for (let j = 0; j < 4; j++) {
+        const row = Math.min(h - 1, Math.max(0, y0 - 1 + j)) * w * 4;
+        for (let i = 0; i < 4; i++) {
+          const k = wx[i] * wy[j], p = row + xs[i];
+          r += data[p] * k; g += data[p + 1] * k; b += data[p + 2] * k;
+        }
+      }
+      out[o] = r; out[o + 1] = g; out[o + 2] = b; out[o + 3] = 255;
+    }
+    return out;
+  }
+
   function warp(img, unitQuad, maxSide) {
     const { data, width: w, height: h } = img;
     const q = unitQuad.map((p) => ({ x: p.x * w, y: p.y * h }));
@@ -242,11 +269,13 @@
     const wide = Math.max(dist(q[0], q[1]), dist(q[3], q[2]));
     const tall = Math.max(dist(q[0], q[3]), dist(q[1], q[2]));
     let oh = Math.max(tall, wide / aspect), ow = oh * aspect;
-    const k = Math.min(1, maxSide / Math.max(ow, oh));
+    // Small captures are enlarged (up to 2x) so letters keep smooth edges when sharpened.
+    const k = Math.min(2, Math.min(maxSide, Math.max(2000, ow, oh)) / Math.max(ow, oh));
     ow = Math.max(8, Math.round(ow * k)); oh = Math.max(8, Math.round(oh * k));
     const m = squareToQuad(q), out = new Uint8ClampedArray(ow * oh * 4);
     // When shrinking a lot, average several samples per pixel to keep text smooth.
     const shrink = Math.max(wide / ow, tall / oh), n = shrink > 1.4 ? Math.min(4, Math.ceil(shrink)) : 1, share = 1 / (n * n);
+    if (n === 1) return { data: warpSmooth(data, w, h, m, ow, oh), width: ow, height: oh };
     for (let y = 0, o = 0; y < oh; y++) {
       for (let x = 0; x < ow; x++, o += 4) {
         let r = 0, g = 0, b = 0;
@@ -327,6 +356,17 @@
     return out;
   }
 
+  // Unsharp mask: boosts pen and print edges, ignoring faint paper grain.
+  function sharpen(flat, w, h) {
+    const calm = blur(flat, w, h, 1), r = Math.max(1, Math.round(Math.max(w, h) / 500));
+    const soft = blur(blur(calm, w, h, r), w, h, r);
+    for (let i = 0; i < flat.length; i++) {
+      const d = calm[i] - soft[i];
+      flat[i] = calm[i] + d * 2.5 * Math.min(1, Math.abs(d) / 0.06);
+    }
+    return flat;
+  }
+
   const ramp = (v, lo, hi) => { const t = Math.min(1, Math.max(0, (v - lo) / (hi - lo))); return t * t * (3 - 2 * t); };
   const level = (v, lo, hi) => 255 * Math.min(1, Math.max(0, (v - lo) / (hi - lo)));
 
@@ -337,15 +377,15 @@
     if (filter === 'magic') {
       for (let c = 0; c < 3; c++) {
         for (let i = 0; i < n; i++) channel[i] = data[i * 4 + c];
-        const flat = flatten(channel, w, h);
-        for (let i = 0; i < n; i++) data[i * 4 + c] = level(flat[i], 0.16, 0.93);
+        const flat = sharpen(flatten(channel, w, h), w, h);
+        for (let i = 0; i < n; i++) data[i * 4 + c] = level(flat[i], 0.24, 0.9);
       }
       return img;
     }
     for (let i = 0; i < n; i++) channel[i] = 0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2];
-    const flat = flatten(channel, w, h);
+    const flat = sharpen(flatten(channel, w, h), w, h);
     for (let i = 0; i < n; i++) {
-      const v = filter === 'bw' ? 255 * ramp(flat[i], 0.6, 0.82) : level(flat[i], 0.1, 0.96);
+      const v = filter === 'bw' ? 255 * ramp(flat[i], 0.5, 0.72) : level(flat[i], 0.18, 0.92);
       data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = v;
     }
     return img;

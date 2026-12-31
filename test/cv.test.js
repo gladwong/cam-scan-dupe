@@ -60,7 +60,7 @@ test('filters whiten shadowed paper and keep ink dark', () => {
       data.set([v, v, v * 0.9, 255], (y * w + x) * 4);
     }
     const quad = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }];
-    const out = scan({ data, width: w, height: h }, { quad, filter });
+    const out = scan({ data, width: w, height: h }, { quad, filter, maxSide: 500 });
     const at = (x, y) => out.data[(y * out.width + x) * 4];
     for (const x of [60, 200, 350]) {
       assert.ok(at(x, 100) > 245, `${filter} paper at ${x}: ${at(x, 100)}`);
@@ -76,4 +76,11 @@ test('rotate turns clockwise and four turns restore the image', () => {
   assert.deepEqual([...r.data.slice(4, 8)], [0, 1, 2, 3]); // top-left moves to top-right
   assert.deepEqual([...rotate(rotate(r, 180), 90).data], [...img.data]);
   assert.deepEqual([...rotate(r, 270).data], [...img.data]);
+});
+
+test('small captures are enlarged, but never past the limit', () => {
+  const quad = [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }];
+  const img = photo(300, 400, tilted);
+  assert.equal(scan(img, { quad, filter: 'original' }).height, 800);
+  assert.equal(scan(img, { quad, filter: 'original', maxSide: 200 }).height, 200);
 });

@@ -44,7 +44,8 @@ If the page doesn't load, allow Node through the computer's firewall (on Windows
 - Perspective correction, draggable corners with a magnifier, rotate
 - Color (removes shadows), gray, B&W and original filters
 - Multi-page documents: add, arrange, delete, re-edit from the original photo
-- Import from Photos, or use the iOS camera for full resolution
+- Sharpest-of-five capture, close-focus lens selection and text sharpening
+- Import from Photos
 - Download the PDF, or send pages as images
 
 The OCR engine (about 7 MB) downloads the first time you use it, then works offline.

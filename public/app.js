@@ -646,7 +646,7 @@ function showCamera(docId) {
       run(() => accept(files))();
     } });
     if (capture) input.setAttribute('capture', 'environment');
-    return { input, button: el('button', { type: 'button', className: 'icon-label', onclick: () => input.click() }, icon(name), label) };
+    return { input, button: !capture && el('button', { type: 'button', className: 'icon-label', onclick: () => input.click() }, icon(name), label) };
   };
   const photos = picker('Photos', 'photos', false), native = picker('iOS camera', 'camera', true);
 
@@ -695,15 +695,46 @@ function showCamera(docId) {
     if (!stopped) location.replace(editing ? `#/edit/${session.docId}/${pageId}` : `#/doc/${session.docId}`);
   }
 
+  // A full-resolution still, where the browser offers one; otherwise null.
+  async function stillPhoto() {
+    if (!self.ImageCapture || !stream) return null;
+    try {
+      const photo = new ImageCapture(stream.getVideoTracks()[0]).takePhoto();
+      photo.catch(() => {});
+      const blob = await Promise.race([photo, new Promise((r) => setTimeout(r, 2500))]);
+      if (!blob) return null;
+      const image = await loadImage(blob), { naturalWidth: w, naturalHeight: h } = image;
+      const better = w * h > video.videoWidth * video.videoHeight * 1.2 && (w > h) === (video.videoWidth > video.videoHeight);
+      return better ? blob : null;
+    } catch { return null; }
+  }
+
+  // Hands shake: take a few frames and keep the one with the most detail.
+  async function sharpestFrame() {
+    let best = null, bestScore = -1;
+    for (let i = 0; i < 5; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 60));
+      const frame = toCanvas(video, ORIGINAL_SIDE), side = Math.min(700, frame.width, frame.height);
+      const { data } = frame.getContext('2d').getImageData((frame.width - side) >> 1, (frame.height - side) >> 1, side, side);
+      let score = 0;
+      for (let p = side * 4 + 4; p < data.length - side * 4 - 4; p += 8) {
+        const d = 4 * data[p + 1] - data[p - 3] - data[p + 5] - data[p + 1 - side * 4] - data[p + 1 + side * 4];
+        score += d * d;
+      }
+      if (score > bestScore) { if (best) release(best); best = frame; bestScore = score; } else release(frame);
+    }
+    const blob = await toJpeg(best, 0.95);
+    release(best);
+    return blob;
+  }
+
   async function shoot() {
     if (!video.videoWidth || busy) return;
     busy = true;
     try {
-      const canvas = toCanvas(video, ORIGINAL_SIDE);
       const flash = el('div', { className: 'flash', onanimationend: () => flash.remove() });
       stage.append(flash);
-      const blob = await toJpeg(canvas, 0.92);
-      release(canvas);
+      const blob = await stillPhoto() || await sharpestFrame();
       lastShot = quad;
       steady = 0;
       await accept([blob]);
@@ -747,24 +778,66 @@ function showCamera(docId) {
     }
   }
 
+  const video4k = { width: { ideal: 3840 }, height: { ideal: 2160 } };
+  const lensButton = el('button', { type: 'button', className: 'icon-label', hidden: true, onclick: run(async () => {
+    lens = (lens + 1) % lenses.length;
+    prefs.set('lens', lenses[lens].deviceId);
+    await useCamera({ ...video4k, deviceId: { exact: lenses[lens].deviceId } });
+    toast(lenses[lens].label || `Lens ${lens + 1}`);
+  }) }, icon('camera'), 'Lens');
+  let lenses = [], lens = 0;
+
+  async function useCamera(constraints) {
+    stream?.getTracks().forEach((t) => t.stop()); // iOS allows one camera at a time
+    stream = null;
+    const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: constraints });
+    if (stopped) return s.getTracks().forEach((t) => t.stop());
+    stream = s; quad = null; steady = 0;
+    video.srcObject = s;
+    video.play().catch(() => {});
+    return undefined;
+  }
+
+  // The plain back lens can't focus close up on many iPhones. The combined cameras switch to the
+  // close-focus lens by themselves, so prefer those; the Lens button is there if that guess is wrong.
+  async function chooseLens() {
+    const all = await navigator.mediaDevices.enumerateDevices();
+    lenses = all.filter((d) => d.kind === 'videoinput' && /back|rear|environment/i.test(d.label) && !/telephoto/i.test(d.label));
+    if (stopped || lenses.length < 2) return;
+    lensButton.hidden = false;
+    const active = stream?.getVideoTracks()[0]?.label;
+    const at = (test) => lenses.findIndex(test);
+    const wanted = [at((d) => d.deviceId === prefs.get('lens')), at((d) => /triple/i.test(d.label)), at((d) => /dual wide/i.test(d.label)), at((d) => d.label === active), 0].find((i) => i >= 0);
+    lens = wanted;
+    if (lenses[wanted].label === active) return;
+    try { await useCamera({ ...video4k, deviceId: { exact: lenses[wanted].deviceId } }); } catch { await useCamera({ facingMode: { ideal: 'environment' } }); }
+  }
+
   async function open() {
-    let problem = 'Live camera needs the https address.';
-    if (navigator.mediaDevices?.getUserMedia) {
-      try {
-        const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
-        if (stopped) return s.getTracks().forEach((t) => t.stop());
-        stream = s;
-        video.srcObject = s;
-        await video.play().catch(() => {});
-        return watch();
-      } catch (e) {
-        problem = e.name === 'NotAllowedError' ? 'Camera access is off. Allow it from Safari’s page menu, under Website Settings.' : 'No live camera available.';
+    let failure = null;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      failure = LOCAL ? 'This browser blocks the live scanner. Open the app in Safari, or from its Home Screen icon.' : 'The live scanner needs the https address.';
+    } else {
+      for (const constraints of [{ facingMode: { ideal: 'environment' }, ...video4k }, { facingMode: { ideal: 'environment' } }, true]) {
+        try { await useCamera(constraints); failure = null; break; } catch (e) {
+          failure = e.name === 'NotAllowedError'
+            ? 'Camera access is off. Tap Try again and choose Allow. If it doesn’t ask, open iPhone Settings, then Apps, Safari, Camera, and choose Ask.'
+            : `The live scanner couldn’t start (${e.name}). Close other apps using the camera and try again.`;
+          if (e.name === 'NotAllowedError') break;
+        }
       }
     }
-    if (stopped) return;
-    shutter.disabled = autoButton.disabled = true;
-    stage.append(el('div', { className: 'nocam' }, el('p', {}, problem, ' You can still take photos with the iOS camera.'),
-      el('button', { type: 'button', className: 'primary', onclick: () => native.input.click() }, icon('camera'), 'Open iOS camera')));
+    if (stopped) return undefined;
+    shutter.disabled = autoButton.disabled = !!failure;
+    if (!failure) {
+      await chooseLens().catch(() => {});
+      return watch();
+    }
+    const notice = el('div', { className: 'nocam' }, el('p', {}, failure),
+      navigator.mediaDevices && el('button', { type: 'button', className: 'primary', onclick: () => { notice.remove(); open(); } }, 'Try again'),
+      el('button', { type: 'button', className: 'primary second', onclick: () => native.input.click() }, icon('camera'), 'Open iOS camera'));
+    stage.append(notice);
+    return undefined;
   }
 
   if (LOCAL) navigator.storage?.persist?.().catch(() => {});
@@ -772,7 +845,7 @@ function showCamera(docId) {
   show(el('div', { className: 'dark' },
     el('div', { className: 'bar' }, iconButton('close', 'Close camera', () => (session.count ? run(() => finish())() : go(docId ? `/doc/${docId}` : '/'))), autoButton, el('div', { className: 'end' }, count)),
     stage, modes,
-    el('div', { className: 'controls' }, el('div', { className: 'side' }, photos.button), shutter, el('div', { className: 'side' }, native.button)),
+    el('div', { className: 'controls' }, el('div', { className: 'side' }, photos.button), shutter, el('div', { className: 'side' }, lensButton)),
     photos.input, native.input),
   () => { stopped = true; stream?.getTracks().forEach((t) => t.stop()); video.srcObject = null; });
   open();

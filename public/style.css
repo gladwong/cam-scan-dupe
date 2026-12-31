@@ -189,7 +189,6 @@ dialog .plain { background: none; border: 1px solid var(--line); }
   .hero .tagline { text-align: right; max-width: 260px; }
 }
 .page > h1 { font-size: clamp(42px, 6.5vw, 72px); }
-@media (hover: hover) and (pointer: fine) { .controls .side:last-child { visibility: hidden; } } /* the iOS camera button means nothing on a computer */
 
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 6px; }
 .modes { width: calc(100% - 44px); margin-top: 12px; }

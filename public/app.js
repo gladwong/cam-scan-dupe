@@ -25,6 +25,7 @@ function el(tag, props = {}, ...children) {
 const ICONS = {
   back: 'M15 5l-7 7 7 7', close: 'M6 6l12 12M18 6L6 18', camera: 'M4 8h3l2-3h6l2 3h3v11H4zM12 16.5a3.5 3.5 0 100-7 3.5 3.5 0 000 7z',
   share: 'M12 15V3M8 7l4-4 4 4M6 11H5v10h14V11h-1', photos: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9.5h.01',
+  sign: 'M3 18c4 0 8-13 11-13 3 0-5 11-3 12s4-5 5-4 0 4 2 4h3M3 21h18', plus: 'M12 5v14M5 12h14',
   more: 'M5 12h.01M12 12h.01M19 12h.01', trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', left: 'M19 12H5M11 6l-6 6 6 6', right: 'M5 12h14M13 6l6 6-6 6',
   rotate: 'M20 5v5h-5M19.5 10A8 8 0 1020 14', auto: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M9 9h6v6H9z', full: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5',
 };
@@ -87,7 +88,11 @@ async function fetchBlob(url) {
 }
 const pageUrl = (docId, page, kind) => `/api/docs/${docId}/pages/${page.id}/${kind}?v=${page.v}`;
 const pageBlob = (docId, page, kind) => (LOCAL ? LocalStore.pageBlob(docId, page, kind) : fetchBlob(pageUrl(docId, page, kind)));
-const pdfBlob = (doc, size) => (LOCAL ? LocalStore.pdf(doc, size) : fetchBlob(`/api/docs/${doc.id}/pdf?size=${size}`));
+async function pdfBlob(doc, options) {
+  const pages = [];
+  for (const p of doc.pages) pages.push(new Uint8Array(await (await pageBlob(doc.id, p, 'scan')).arrayBuffer()));
+  return new Blob([await PDF.buildPdf(pages, { title: doc.name, ...options })], { type: 'application/pdf' });
+}
 
 // Stored scans are read only when scrolled into view, so long documents don't exhaust memory.
 const lazy = new IntersectionObserver((entries) => {
@@ -204,7 +209,9 @@ async function detect(source) {
 
 async function renderScan(source, options) {
   const canvas = el('canvas');
-  paint(canvas, await work('scan', pixels(source), options));
+  const { sign, ...rest } = options;
+  paint(canvas, await work('scan', pixels(source), rest));
+  drawSign(canvas, sign);
   const blob = await toJpeg(canvas, 0.86);
   release(canvas);
   return blob;
@@ -214,11 +221,14 @@ async function renderScan(source, options) {
 
 const queue = { waiting: [], failed: [], busy: false };
 
-function enqueue(session, blob) {
-  queue.waiting.push({ session, blob, pageId: newPageId() });
+// job is { blob } for a page, or { cards: [blob, blob] } for the two sides of an ID card.
+function enqueue(session, job) {
+  const pageId = newPageId();
+  queue.waiting.push({ session, pageId, ...job });
   session.count++;
   notifyQueue();
   drain();
+  return pageId;
 }
 
 async function drain() {
@@ -246,11 +256,28 @@ function retry() { queue.waiting.unshift(...queue.failed.splice(0)); notifyQueue
 const notifyQueue = () => window.dispatchEvent(new Event('queue'));
 const pending = (docId) => [...queue.failed, ...queue.waiting].filter((j) => j.session.docId === docId).length;
 
-async function processCapture({ session, blob, pageId }) {
-  const image = await loadImage(blob);
-  const canvas = toCanvas(image, ORIGINAL_SIDE);
-  const found = await detect(canvas);
-  const settings = { quad: found || FULL, rotation: 0, filter: prefs.get('filter', 'magic'), auto: !!found };
+// Puts both sides of a card on one white Letter sheet at real size (3.37 x 2.13 in, 290 dpi).
+async function cardSheet(cards) {
+  const sheet = el('canvas', { width: 2465, height: 3190 }), ctx = sheet.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, sheet.width, sheet.height);
+  for (let i = 0; i < cards.length; i++) {
+    const photo = toCanvas(await loadImage(cards[i].blob), ORIGINAL_SIDE), card = el('canvas');
+    const options = { quad: cards[i].quad, filter: 'original', maxSide: 1200 };
+    let image = await work('scan', pixels(photo), options);
+    if (image.height > image.width) image = await work('scan', pixels(photo), { ...options, rotation: 270 });
+    paint(card, image);
+    const k = Math.min(977 / card.width, 616 / card.height), w = card.width * k, h = card.height * k;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(card, (sheet.width - w) / 2, sheet.height * (i ? 0.62 : 0.34) - h / 2, w, h);
+    release(photo); release(card);
+  }
+  return sheet;
+}
+
+async function processCapture({ session, blob, cards, pageId }) {
+  const canvas = cards ? await cardSheet(cards) : toCanvas(await loadImage(blob), ORIGINAL_SIDE);
+  const found = cards ? null : await detect(canvas);
+  const settings = cards ? { quad: FULL, rotation: 0, filter: 'original', auto: true } : { quad: found || FULL, rotation: 0, filter: prefs.get('filter', 'magic'), auto: !!found };
   const original = await toJpeg(canvas, 0.9);
   const scan = await renderScan(canvas, { ...settings, maxSide: SCAN_SIDE });
   release(canvas);
@@ -284,6 +311,7 @@ function show(node, cleanup) {
 async function route() {
   const mine = ++screenId;
   const current = () => mine === screenId;
+  if (!queue.failed.length) document.getElementById('toast').hidden = true;
   document.querySelectorAll('dialog').forEach((d) => d.close());
   const [, name, docId, pageId] = location.hash.split('/');
   try {
@@ -331,11 +359,11 @@ async function showLibrary(current) {
   if (!current()) return;
   const list = el('ul', { className: 'docs' });
   const nothing = el('div', { className: 'empty' });
-  const search = el('input', { className: 'field', type: 'search', placeholder: 'Search', 'aria-label': 'Search documents', oninput: draw });
+  const search = el('input', { className: 'field', type: 'search', placeholder: 'Search names and copied text', 'aria-label': 'Search documents', oninput: draw });
 
   function draw() {
     const term = search.value.trim().toLowerCase();
-    const found = docs.filter((d) => d.name.toLowerCase().includes(term));
+    const found = docs.filter((d) => d.name.toLowerCase().includes(term) || d.pages.some((p) => p.text?.toLowerCase().includes(term)));
     list.replaceChildren(...found.map((d) => el('li', {},
       el('button', { type: 'button', className: 'doc', onclick: () => go(`/doc/${d.id}`) },
         d.pages[0] ? scanImage(d.id, d.pages[0]) : el('span', { className: 'blank' }),
@@ -344,7 +372,7 @@ async function showLibrary(current) {
       iconButton('more', `Options for ${d.name}`, run(() => documentMenu(d))))));
     list.hidden = !found.length;
     nothing.hidden = !!found.length;
-    nothing.replaceChildren(...(docs.length ? [`Nothing named “${search.value.trim()}”`] : [el('b', {}, 'No scans yet'), 'Tap Scan and point your camera at a page.']));
+    nothing.replaceChildren(...(docs.length ? [`Nothing matches “${search.value.trim()}”`] : [el('b', {}, 'No scans yet'), 'Tap Scan and point your camera at a page.']));
   }
   // Safari and the Home Screen app keep separate storage, so ask people to install before scanning.
   const install = LOCAL && navigator.standalone === false && el('div', { className: 'install' },
@@ -361,11 +389,13 @@ async function showLibrary(current) {
 
 async function documentMenu(doc) {
   const choice = await openDialog((close) => [el('h2', {}, doc.name), el('div', { className: 'stack' },
-    doc.pages.length > 0 && el('button', { type: 'button', className: 'primary', onclick: () => close('share') }, 'Share'),
+    doc.pages.length > 0 && el('button', { type: 'button', className: 'primary', onclick: () => close('share') }, 'Send PDF'),
+    doc.pages.length > 0 && el('button', { type: 'button', className: 'plain', onclick: () => close('text') }, 'Copy text (OCR)'),
     el('button', { type: 'button', className: 'plain', onclick: () => close('rename') }, 'Rename'),
     el('button', { type: 'button', className: 'danger', onclick: () => close('delete') }, 'Delete'),
     el('button', { type: 'button', className: 'plain', onclick: () => close(null) }, 'Cancel'))]);
   if (choice === 'share') return shareDialog(doc);
+  if (choice === 'text') return textDialog(doc);
   if (choice === 'rename') {
     const name = await askName(doc.name);
     if (!name) return;
@@ -380,51 +410,159 @@ async function documentMenu(doc) {
 
 /* ---------- sharing ---------- */
 
+const fileName = (doc) => doc.name.replace(/[\\/:*?"<>|]/g, '-');
+function shareFiles(files, done) {
+  navigator.share({ files }).then(done, (e) => { if (e.name !== 'AbortError') toast('Sharing failed. Try downloading instead.'); });
+}
+
 function shareDialog(doc) {
   const canShare = !!navigator.canShare;
-  let ticket = 0;
+  let ticket = 0, timer = 0, link = null;
   return openDialog((close) => {
-    const size = el('select', { className: 'field', 'aria-label': 'Paper size', onchange: () => { prefs.set('paper', size.value); prepare(); } },
-      [['letter', 'US Letter'], ['a4', 'A4'], ['fit', 'Match the scan']].map(([v, t]) => el('option', { value: v }, t)));
-    size.value = prefs.get('paper', 'letter');
-    const sharePdf = el('button', { type: 'button', className: 'primary' }, 'Share PDF');
-    const shareImages = el('button', { type: 'button', className: 'plain' }, 'Share as images');
-    const download = el('a', { className: canShare ? 'plain' : 'primary' }, 'Download PDF');
-    const safe = doc.name.replace(/[\\/:*?"<>|]/g, '-');
-
-    // Files are fetched before the tap: Safari only opens its share sheet directly from a tap.
-    const named = (blob, name, type) => new File([blob], name, { type });
-    let link = null;
-    const arm = async (button, load) => {
-      const mine = ticket;
-      button.disabled = true;
-      try {
-        const files = await load();
-        if (mine !== ticket) return;
-        if (!navigator.canShare({ files })) { button.hidden = true; return; }
-        button.onclick = () => navigator.share({ files }).then(() => close(null), (e) => { if (e.name !== 'AbortError') toast('Sharing failed. Try Download PDF.'); });
-        button.disabled = false;
-      } catch (e) { toast(e.message); }
+    const choice = (key, label, fallback, options) => {
+      const select = el('select', { className: 'field', 'aria-label': label, onchange: () => { prefs.set(key, select.value); prepare(); } },
+        options.map(([v, t]) => el('option', { value: v }, t)));
+      select.value = prefs.get(key, fallback);
+      return select;
     };
-    const prepare = () => {
-      const mine = ++ticket;
-      const pdf = pdfBlob(doc, size.value);
-      if (canShare) arm(sharePdf, async () => [named(await pdf, `${safe}.pdf`, 'application/pdf')]);
-      if (!LOCAL) { download.href = `/api/docs/${doc.id}/pdf?size=${size.value}&download`; return pdf.catch(() => {}); }
-      return pdf.then((blob) => {
+    const size = choice('paper', 'Paper size', 'letter', [['letter', 'US Letter'], ['a4', 'A4'], ['fit', 'Match the scan']]);
+    const perSheet = choice('perSheet', 'Scans per sheet', '1', [['1', '1 per sheet'], ['2', '2 per sheet'], ['4', '4 per sheet']]);
+    const password = el('input', { className: 'field', type: 'text', placeholder: 'Password (optional)', 'aria-label': 'PDF password', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, maxLength: 100,
+      oninput: () => { hold(); clearTimeout(timer); timer = setTimeout(prepare, 500); } });
+    password.hidden = !crypto.subtle; // needs a secure page
+    const sharePdf = el('button', { type: 'button', className: 'primary' }, 'Send PDF');
+    const shareImages = el('button', { type: 'button', className: 'plain' }, 'Send as images');
+    const download = el('a', { className: canShare ? 'plain' : 'primary' }, 'Download PDF');
+
+    // Files are made before the tap, because Safari only opens its share sheet directly from one.
+    const arm = (button, files) => {
+      if (!navigator.canShare({ files })) { button.hidden = true; return; }
+      button.onclick = () => shareFiles(files, () => close(null));
+      button.disabled = false;
+    };
+    // Until the new PDF is ready, the old one (perhaps without the password) must not go out.
+    const hold = () => { ticket++; sharePdf.disabled = true; download.removeAttribute('href'); };
+    async function prepare() {
+      hold();
+      const mine = ticket;
+      try {
+        const blob = await pdfBlob(doc, { size: size.value, perSheet: Number(perSheet.value), password: password.value });
         if (mine !== ticket) return;
         if (link) URL.revokeObjectURL(link);
         link = URL.createObjectURL(blob);
-        download.href = link; download.download = `${safe}.pdf`;
-      }, (e) => toast(e.message));
-    };
+        download.href = link; download.download = `${fileName(doc)}.pdf`;
+        if (canShare) arm(sharePdf, [new File([blob], `${fileName(doc)}.pdf`, { type: 'application/pdf' })]);
+      } catch (e) { toast(e.message); }
+    }
     prepare();
-    if (canShare) arm(shareImages, () => Promise.all(doc.pages.map(async (p, i) => named(await pageBlob(doc.id, p, 'scan'), `${safe} ${i + 1}.jpg`, 'image/jpeg'))));
-    return [el('h2', {}, 'Share'), el('p', {}, plural(doc.pages.length, 'page')), size,
-      el('div', { className: 'stack' }, canShare && sharePdf, canShare && shareImages, download,
+    if (canShare) {
+      shareImages.disabled = true;
+      Promise.all(doc.pages.map(async (p, i) => new File([await pageBlob(doc.id, p, 'scan')], `${fileName(doc)} ${i + 1}.jpg`, { type: 'image/jpeg' })))
+        .then((files) => arm(shareImages, files), (e) => toast(e.message));
+    }
+    return [el('h2', {}, 'Send'), el('p', {}, plural(doc.pages.length, 'page')), el('div', { className: 'pair' }, size, perSheet), password,
+      el('div', { className: 'stack' }, canShare && sharePdf, download, canShare && shareImages,
         el('button', { type: 'button', className: 'plain', onclick: () => close(null) }, 'Cancel'))];
   });
 }
+
+/* ---------- text recognition ---------- */
+
+let reader = null, onProgress = null;
+function loadReader() {
+  reader ||= (async () => {
+    if (!self.Tesseract) {
+      await new Promise((resolve, reject) => document.head.append(el('script', { src: 'ocr-7/tesseract.min.js', onload: resolve, onerror: reject })));
+    }
+    const at = (f) => new URL(`ocr-7/${f}`, document.baseURI).href;
+    return Tesseract.createWorker('eng', 1, {
+      workerPath: at('worker.min.js'), corePath: at('tesseract-core-simd-lstm.wasm.js'), langPath: at('').replace(/\/$/, ''),
+      workerBlobURL: false, cacheMethod: 'none', logger: (m) => { if (m.status === 'recognizing text') onProgress?.(m.progress); },
+    });
+  })().catch(() => { reader = null; throw new Error('Text recognition couldn’t load. It needs a connection the first time.'); });
+  return reader;
+}
+
+function textDialog(doc) {
+  let open = true;
+  return openDialog((close) => {
+    const status = el('p', { role: 'status' }, 'Getting ready…');
+    const box = el('textarea', { className: 'text', readOnly: true, hidden: true, 'aria-label': 'Recognized text' });
+    const copy = el('button', { type: 'button', className: 'primary', hidden: true, onclick: run(async () => {
+      if (navigator.clipboard) await navigator.clipboard.writeText(box.value); else { box.select(); document.execCommand('copy'); }
+      toast('Text copied');
+    }) }, 'Copy text');
+    const send = el('button', { type: 'button', className: 'plain', hidden: true }, 'Send as .txt');
+    (async () => {
+      let current = doc;
+      for (let i = 0; i < doc.pages.length; i++) {
+        const page = doc.pages[i];
+        if (page.text !== undefined) continue;
+        const name = `Reading page ${i + 1} of ${doc.pages.length}`;
+        status.textContent = `${name}…`;
+        const blob = await pageBlob(doc.id, page, 'scan'), engine = await loadReader();
+        onProgress = (p) => { status.textContent = `${name}: ${Math.round(p * 100)}%`; };
+        const { data } = await engine.recognize(blob);
+        const { id, v, ...settings } = page;
+        current = await api(`/docs/${doc.id}/pages/${id}`, { method: 'PUT', body: { ...settings, text: data.text.trim() } });
+        if (!open) return;
+      }
+      const text = current.pages.map((p) => p.text).filter(Boolean).join('\n\n');
+      status.textContent = text ? 'English text. Check important details against the scan.' : 'No text found.';
+      if (!text) return;
+      box.value = text;
+      box.hidden = copy.hidden = false;
+      const files = [new File([text], `${fileName(doc)}.txt`, { type: 'text/plain' })];
+      if (navigator.canShare?.({ files })) { send.hidden = false; send.onclick = () => shareFiles(files); }
+    })().catch((e) => { status.textContent = e.message; });
+    return [el('h2', {}, 'Text'), status, box, el('div', { className: 'stack' }, copy, send,
+      el('button', { type: 'button', className: 'plain', onclick: () => close(null) }, 'Close'))];
+  }).finally(() => { open = false; if (location.hash === `#/doc/${doc.id}`) notifyQueue(); });
+}
+
+/* ---------- signature ---------- */
+
+// Strokes are flat [x, y, x, y…] lists in units of the signature's width.
+function drawStrokes(ctx, strokes, x, y, w) {
+  ctx.lineWidth = Math.max(1, w * 0.016); ctx.lineCap = ctx.lineJoin = 'round'; ctx.strokeStyle = '#14141c';
+  for (const s of strokes) {
+    const px = (i) => x + s[i] * w, py = (i) => y + s[i + 1] * w;
+    ctx.beginPath(); ctx.moveTo(px(0), py(0));
+    for (let i = 2; i < s.length - 2; i += 2) ctx.quadraticCurveTo(px(i), py(i), (px(i) + px(i + 2)) / 2, (py(i) + py(i + 2)) / 2);
+    ctx.lineTo(px(s.length - 2) + 0.01, py(s.length - 2));
+    ctx.stroke();
+  }
+}
+function drawSign(canvas, sign) {
+  if (!sign) return;
+  const w = sign.w * canvas.width;
+  drawStrokes(canvas.getContext('2d'), sign.strokes, sign.x * canvas.width - w / 2, sign.y * canvas.height - (w * sign.ratio) / 2, w);
+}
+
+const askSignature = () => openDialog((close) => {
+  const pad = el('canvas', { className: 'pad', role: 'img', 'aria-label': 'Draw your signature here' });
+  let strokes = [], pen = null;
+  const redraw = () => {
+    const dpr = window.devicePixelRatio || 1, w = pad.clientWidth;
+    pad.width = w * dpr; pad.height = pad.clientHeight * dpr;
+    drawStrokes(pad.getContext('2d'), strokes, 0, 0, pad.width);
+    use.disabled = !strokes.length;
+  };
+  const add = (e) => pen.push(e.offsetX / pad.clientWidth, e.offsetY / pad.clientWidth);
+  pad.addEventListener('pointerdown', (e) => { if (pen) return; pad.setPointerCapture(e.pointerId); strokes.push(pen = []); add(e); redraw(); });
+  pad.addEventListener('pointermove', (e) => { if (pen && e.isPrimary) { add(e); redraw(); } });
+  for (const end of ['pointerup', 'pointercancel']) pad.addEventListener(end, () => { pen = null; });
+  const use = el('button', { type: 'button', className: 'primary', disabled: true, onclick: () => {
+    const xs = strokes.flatMap((s) => s.filter((_, i) => i % 2 === 0)), ys = strokes.flatMap((s) => s.filter((_, i) => i % 2));
+    const x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(0.02, Math.max(...xs) - x0), h = Math.max(...ys) - y0;
+    const round = (v) => Math.round(v * 1e4) / 1e4;
+    close({ ratio: round(h / w), strokes: strokes.map((s) => s.map((v, i) => round((v - (i % 2 ? y0 : x0)) / w))) });
+  } }, 'Use signature');
+  requestAnimationFrame(redraw);
+  return [el('h2', {}, 'Your signature'), el('p', {}, 'Draw it below. It’s kept on this device for next time.'), pad,
+    el('div', { className: 'stack' }, use, el('button', { type: 'button', className: 'plain', onclick: () => { strokes = []; redraw(); } }, 'Clear'),
+      el('button', { type: 'button', className: 'plain', onclick: () => close(null) }, 'Cancel'))];
+});
 
 /* ---------- document ---------- */
 
@@ -434,7 +572,7 @@ async function showDocument(docId, current) {
   let arranging = false;
   const title = el('h1', {}), grid = el('div', { className: 'pages' });
   const arrange = el('button', { type: 'button', className: 'link', onclick: () => { arranging = !arranging; draw(); } });
-  const share = el('button', { type: 'button', className: 'primary', onclick: run(() => shareDialog(doc)) }, icon('share'), 'Share');
+  const share = el('button', { type: 'button', className: 'primary', onclick: run(() => shareDialog(doc)) }, icon('share'), 'Send PDF');
 
   const move = (i, by) => run(async () => {
     const order = doc.pages.map((p) => p.id);
@@ -488,13 +626,14 @@ async function showDocument(docId, current) {
 
 function showCamera(docId) {
   const session = { docId, count: 0 };
+  let mode = prefs.get('mode', 'single'), front = null; // front: first side of an ID card
   let stream = null, stopped = false, busy = false, auto = prefs.get('auto', '0') === '1';
   let quad = null, steady = 0, misses = 0, lastShot = null;
 
   const video = el('video', { autoplay: true, muted: true, playsInline: true });
   const overlay = el('canvas'), hint = el('div', { className: 'hint', hidden: true });
   const stage = el('div', { className: 'stage' }, video, overlay, hint);
-  const count = el('button', { type: 'button', className: 'link', onclick: run(finish) });
+  const count = el('button', { type: 'button', className: 'link', onclick: run(() => finish()) });
   const autoButton = el('button', { type: 'button', className: 'pill', onclick: () => {
     auto = !auto; steady = 0; lastShot = null; prefs.set('auto', auto ? '1' : '0'); drawButtons();
   } }, 'Auto');
@@ -502,9 +641,9 @@ function showCamera(docId) {
 
   const picker = (label, name, capture) => {
     const input = el('input', { type: 'file', accept: 'image/*', multiple: !capture, hidden: true, onchange: () => {
-      for (const file of input.files) enqueue(session, file);
+      const files = [...input.files];
       input.value = '';
-      if (session.count) finish();
+      run(() => accept(files))();
     } });
     if (capture) input.setAttribute('capture', 'environment');
     return { input, button: el('button', { type: 'button', className: 'icon-label', onclick: () => input.click() }, icon(name), label) };
@@ -513,19 +652,47 @@ function showCamera(docId) {
 
   function drawButtons() {
     autoButton.setAttribute('aria-pressed', auto);
+    modes.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.mode === mode));
     count.textContent = session.count ? `Done (${session.count})` : '';
     count.hidden = !session.count;
   }
 
-  async function finish() {
+  const modes = el('div', { className: 'tabs modes', role: 'group', 'aria-label': 'Scan mode' },
+    [['single', 'Single'], ['batch', 'Batch'], ['card', 'ID card']].map(([value, label]) => el('button', { type: 'button', 'data-mode': value, onclick: () => {
+      mode = value; front = null; lastShot = null; prefs.set('mode', mode); drawButtons();
+    } }, label)));
+
+  // Single opens the page for editing straight away, Batch keeps going, ID card waits for both sides.
+  async function accept(blobs) {
+    if (mode === 'card') {
+      for (const blob of blobs) {
+        const photo = toCanvas(await loadImage(blob), ORIGINAL_SIDE), found = await detect(photo);
+        release(photo);
+        if (!found) throw new Error(`Couldn’t find the card’s edges. Retake the ${front ? 'back' : 'front'} on a plain, darker surface.`);
+        if (!front) { front = { blob, quad: found }; toast('Front saved. Now turn the card over.'); continue; }
+        enqueue(session, { cards: [front, { blob, quad: found }] });
+        front = null;
+        return finish();
+      }
+      return undefined;
+    }
+    const ids = blobs.map((blob) => enqueue(session, { blob }));
+    drawButtons();
+    if (ids.length === 1 && mode === 'single') return finish(ids[0]);
+    if (ids.length > 1) return finish();
+    return undefined;
+  }
+
+  async function finish(pageId) {
     if (!session.count) return;
-    while (!session.docId) { // the document is created with its first page
+    const editing = typeof pageId === 'string';
+    while (!session.docId || (editing && [...queue.waiting, ...queue.failed].some((j) => j.pageId === pageId))) {
       if (stopped) return;
       if (queue.failed.length) throw new Error('Pages not saved yet');
       hint.textContent = 'Saving…'; hint.hidden = false;
       await new Promise((r) => window.addEventListener('queue', r, { once: true }));
     }
-    if (!stopped) location.replace(`#/doc/${session.docId}`);
+    if (!stopped) location.replace(editing ? `#/edit/${session.docId}/${pageId}` : `#/doc/${session.docId}`);
   }
 
   async function shoot() {
@@ -539,8 +706,7 @@ function showCamera(docId) {
       release(canvas);
       lastShot = quad;
       steady = 0;
-      enqueue(session, blob);
-      drawButtons();
+      await accept([blob]);
     } finally { busy = false; }
   }
 
@@ -563,7 +729,7 @@ function showCamera(docId) {
 
   async function watch() {
     while (!stopped) {
-      if (video.videoWidth && !document.hidden && !queue.waiting.length) {
+      if (video.videoWidth && !document.hidden && !busy && !queue.waiting.length) {
         const next = await detect(video).catch(() => null);
         if (stopped) return;
         if (next) {
@@ -573,7 +739,7 @@ function showCamera(docId) {
         // Auto mode waits for a different page before firing again.
         if (lastShot && quad && shift(lastShot, quad) > 0.1) lastShot = null;
         hint.hidden = false;
-        hint.textContent = !quad ? 'Looking for a page' : !auto ? 'Page found' : lastShot ? 'Next page' : 'Hold still';
+        hint.textContent = !quad ? (mode === 'card' ? 'Looking for a card' : 'Looking for a page') : mode === 'card' ? (front ? 'Now the back' : 'Now the front') : !auto ? 'Page found' : lastShot ? 'Next page' : 'Hold still';
         drawOverlay();
         if (auto && quad && !lastShot && steady >= 6) await shoot().catch((e) => toast(e.message));
       }
@@ -604,8 +770,8 @@ function showCamera(docId) {
   if (LOCAL) navigator.storage?.persist?.().catch(() => {});
   drawButtons();
   show(el('div', { className: 'dark' },
-    el('div', { className: 'bar' }, iconButton('close', 'Close camera', () => (session.count ? run(finish)() : go(docId ? `/doc/${docId}` : '/'))), autoButton, el('div', { className: 'end' }, count)),
-    stage,
+    el('div', { className: 'bar' }, iconButton('close', 'Close camera', () => (session.count ? run(() => finish())() : go(docId ? `/doc/${docId}` : '/'))), autoButton, el('div', { className: 'end' }, count)),
+    stage, modes,
     el('div', { className: 'controls' }, el('div', { className: 'side' }, photos.button), shutter, el('div', { className: 'side' }, native.button)),
     photos.input, native.input),
   () => { stopped = true; stream?.getTracks().forEach((t) => t.stop()); video.srcObject = null; });
@@ -622,7 +788,7 @@ async function showEditor(docId, pageId, current) {
   if (!current()) return release(photo);
   const small = toCanvas(photo, 1100), tiny = toCanvas(photo, 260);
 
-  let quad = page.quad.map((p) => ({ ...p })), { rotation, filter } = page;
+  let quad = page.quad.map((p) => ({ ...p })), { rotation, filter, sign } = page;
   let mode = page.auto ? 'filter' : 'crop', drag = null, ticket = 0;
 
   const crop = el('canvas', { className: 'crop', role: 'img', 'aria-label': 'Photo with draggable corners' });
@@ -630,7 +796,7 @@ async function showEditor(docId, pageId, current) {
   const stage = el('div', { className: 'stage' }, crop, preview);
   const tray = el('div', { className: 'row' });
   const tab = (value, label) => el('button', { type: 'button', onclick: () => setMode(value), 'data-mode': value }, label);
-  const tabs = el('div', { className: 'tabs' }, tab('crop', 'Crop'), tab('filter', 'Filter'));
+  const tabs = el('div', { className: 'tabs' }, tab('crop', 'Crop'), tab('filter', 'Filter'), tab('sign', 'Sign'));
 
   const chips = FILTERS.map(([value, label]) => ({ value, canvas: el('canvas'), label }));
   const chipRow = chips.map((c) => (c.button = el('button', { type: 'button', onclick: () => { filter = c.value; prefs.set('filter', filter); refresh(); } }, c.canvas, c.label)));
@@ -650,16 +816,48 @@ async function showEditor(docId, pageId, current) {
         quad = found; drawCrop();
       }),
       action('full', 'Whole photo', () => { quad = FULL.map((p) => ({ ...p })); drawCrop(); }),
-    ] : [...chipRow, action('rotate', 'Rotate', turn)]));
+    ] : mode === 'filter' ? [...chipRow, action('rotate', 'Rotate', turn)] : signTools()));
+    preview.classList.toggle('signing', mode === 'sign');
     if (mode === 'crop') drawCrop();
-    else { refresh(); thumbnails(); }
+    else { refresh(); if (mode === 'filter') thumbnails(); }
   }
+
+  const saved = () => { try { return JSON.parse(prefs.get('signature', 'null')); } catch { return null; } };
+  function place(signature) { sign = { x: 0.68, y: 0.85, w: 0.34, ...signature }; setMode('sign'); }
+  const newSignature = async () => {
+    const signature = await askSignature();
+    if (!signature) return;
+    prefs.set('signature', JSON.stringify(signature));
+    place(signature);
+  };
+  function signTools() {
+    if (!sign) return [saved() && action('sign', 'Add mine', () => place(saved())), action('plus', saved() ? 'Draw new' : 'Draw signature', newSignature)].filter(Boolean);
+    const size = el('input', { type: 'range', min: 0.12, max: 0.8, step: 0.01, 'aria-label': 'Signature size', oninput: () => { sign.w = Number(size.value); repaint(); } });
+    size.value = sign.w;
+    return [el('label', { className: 'sizer' }, 'Drag to move', size), action('trash', 'Remove', () => { sign = undefined; setMode('sign'); })];
+  }
+  let shown = null;
+  const repaint = () => { if (shown) { paint(preview, shown); drawSign(preview, sign); } };
+  let hand = null;
+  preview.addEventListener('pointerdown', (e) => {
+    if (mode !== 'sign' || !sign || hand) return;
+    preview.setPointerCapture(e.pointerId);
+    hand = { x: e.offsetX, y: e.offsetY, from: { x: sign.x, y: sign.y } };
+  });
+  preview.addEventListener('pointermove', (e) => {
+    if (!hand || !e.isPrimary || !sign) return;
+    const k = Math.min((preview.clientWidth - 24) / preview.width, (preview.clientHeight - 24) / preview.height), clamp = (v) => Math.min(1, Math.max(0, v));
+    sign.x = clamp(hand.from.x + (e.offsetX - hand.x) / k / preview.width);
+    sign.y = clamp(hand.from.y + (e.offsetY - hand.y) / k / preview.height);
+    repaint();
+  });
+  for (const end of ['pointerup', 'pointercancel']) preview.addEventListener(end, () => { hand = null; });
 
   async function refresh() {
     chips.forEach((c) => c.button.setAttribute('aria-pressed', c.value === filter));
     const mine = ++ticket;
     const image = await work('scan', pixels(small), { quad, rotation, filter, maxSide: 1100 });
-    if (mine === ticket && current()) paint(preview, image);
+    if (mine === ticket && current()) { shown = image; repaint(); }
   }
   async function thumbnails() {
     for (const c of chips) {
@@ -735,7 +933,7 @@ async function showEditor(docId, pageId, current) {
   const save = el('button', { type: 'button', className: 'link', onclick: run(async () => {
     save.textContent = 'Saving…';
     try {
-      const settings = { quad, rotation, filter };
+      const settings = { quad, rotation, filter, sign };
       const scan = await renderScan(photo, { ...settings, maxSide: SCAN_SIDE });
       const path = `/docs/${docId}/pages/${pageId}`;
       await api(`${path}/scan`, { method: 'PUT', blob: scan });

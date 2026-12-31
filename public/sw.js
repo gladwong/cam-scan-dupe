@@ -12,6 +12,16 @@ self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 // Newest version when online, saved copy when offline or the connection is slow.
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || !e.request.url.startsWith(self.registration.scope)) return;
+  if (e.request.url.includes('/ocr-7/')) { // large and never changes: download once
+    e.respondWith(caches.open(CACHE).then(async (c) => {
+      const hit = await c.match(e.request.url);
+      if (hit) return hit;
+      const res = await fetch(e.request.url);
+      if (res.ok) await c.put(e.request.url, res.clone());
+      return res;
+    }));
+    return;
+  }
   const fresh = fetch(e.request.url, { cache: 'no-cache' }).then(async (res) => {
     if (res.ok) await (await caches.open(CACHE)).put(e.request.url, res.clone());
     return res;

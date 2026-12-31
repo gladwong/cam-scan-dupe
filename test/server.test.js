@@ -45,7 +45,6 @@ test('document lifecycle', async (t) => {
   const { call, dir } = await setup(t);
   assert.equal((await call('POST', '/api/login', { pin: '123456' })).status, 200);
   const { id } = await (await call('POST', '/api/docs', { name: 'Reçu / 1' })).json();
-  assert.equal((await call('GET', `/api/docs/${id}/pdf`)).status, 409);
   const a = 'a'.repeat(16), b = 'b'.repeat(16);
   await addPage(call, id, a);
   assert.equal((await (await addPage(call, id, b)).json()).pages.length, 2);
@@ -54,13 +53,11 @@ test('document lifecycle', async (t) => {
   assert.deepEqual(sorted.pages.map((p) => p.id), [b, a]);
   assert.equal((await call('PATCH', `/api/docs/${id}`, { order: [b, b] })).status, 409);
 
-  const res = await call('GET', `/api/docs/${id}/pdf?size=letter`);
-  const pdf = Buffer.from(await res.arrayBuffer()).toString('latin1');
-  assert.match(res.headers.get('content-disposition'), /Re%C3%A7u%20%2F%201\.pdf/);
-  assert.match(pdf, /\/Count 2/);
-  assert.match(pdf, /MediaBox \[0 0 792 612\]/); // wide scans get a landscape sheet
-  const xref = Number(/startxref\n(\d+)/.exec(pdf)[1]);
-  assert.equal(pdf.slice(xref, xref + 4), 'xref');
+  const sign = { x: 0.5, y: 0.8, w: 0.3, ratio: 0.4, strokes: [[0, 0, 1, 1]] };
+  const edit = (extra) => call('PUT', `/api/docs/${id}/pages/${a}`, { quad, rotation: 90, filter: 'bw', auto: true, ...extra });
+  const page = (await (await edit({ sign, text: 'Total due' })).json()).pages[1];
+  assert.deepEqual([page.sign, page.text], [sign, 'Total due']);
+  assert.equal((await edit({ sign: { ...sign, strokes: ['x'] } })).status, 400);
 
   assert.equal((await (await call('DELETE', `/api/docs/${id}/pages/${a}`)).json()).pages.length, 1);
   assert.equal((await call('DELETE', `/api/docs/${id}`)).status, 200);

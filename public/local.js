@@ -110,11 +110,5 @@
     return new Blob([bytes], { type: 'image/jpeg' });
   }
 
-  async function pdf(doc, size) {
-    const pages = [];
-    for (const p of doc.pages) pages.push(new Uint8Array(await (await pageBlob(doc.id, p, 'scan')).arrayBuffer()));
-    return new Blob([root.PDF.buildPdf(pages, { title: doc.name, size })], { type: 'application/pdf' });
-  }
-
-  root.LocalStore = { api, pageBlob, pdf };
+  root.LocalStore = { api, pageBlob };
 })(self);

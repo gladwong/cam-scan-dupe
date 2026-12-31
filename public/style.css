@@ -190,3 +190,13 @@ dialog .plain { background: none; border: 1px solid var(--line); }
 }
 .page > h1 { font-size: clamp(42px, 6.5vw, 72px); }
 @media (hover: hover) and (pointer: fine) { .controls .side:last-child { visibility: hidden; } } /* the iOS camera button means nothing on a computer */
+
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 6px; }
+.modes { width: calc(100% - 44px); margin-top: 12px; }
+.sizer { flex: 1; max-width: 260px; display: grid; gap: 10px; text-align: center; font-size: 14px; }
+input[type=range] { width: 100%; height: 32px; accent-color: var(--accent); }
+canvas.signing { touch-action: none; cursor: grab; }
+.pad { display: block; width: 100%; height: 190px; background: var(--ink); touch-action: none; }
+.text { width: 100%; height: 38vh; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 0; padding: 14px; font: 16px/1.5 Inter, sans-serif; resize: none; }
+dialog { max-height: 100%; overflow: auto; }
+body:has(.dark) #toast { bottom: auto; top: calc(var(--top) + 64px); } /* clear of the camera and editor controls */

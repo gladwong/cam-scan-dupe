@@ -7,7 +7,6 @@ const https = require('https');
 const os = require('os');
 const path = require('path');
 const { loadCert } = require('./lib/cert');
-const { buildPdf } = require('./public/pdf');
 const { Store, HttpError } = require('./lib/store');
 
 const PUBLIC = path.join(__dirname, 'public');
@@ -22,9 +21,14 @@ const STATIC = {
   '/icon.png': ['icon.png', 'image/png'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
 };
-for (const f of fs.readdirSync(path.join(PUBLIC, 'fonts')).filter((n) => n.endsWith('.woff2'))) STATIC[`/fonts/${f}`] = [`fonts/${f}`, 'font/woff2'];
+for (const [dir, types] of [['fonts', { '.woff2': 'font/woff2' }], ['ocr-7', { '.js': 'text/javascript; charset=utf-8', '.gz': 'application/gzip' }]]) {
+  for (const f of fs.readdirSync(path.join(PUBLIC, dir))) {
+    const type = types[path.extname(f)];
+    if (type) STATIC[`/${dir}/${f}`] = [`${dir}/${f}`, type];
+  }
+}
 const MAX_IMAGE = 30 * 1024 * 1024;
-const MAX_JSON = 64 * 1024;
+const MAX_JSON = 512 * 1024;
 
 function lanAddresses() {
   const virtual = /^(veth|docker|br-|vmnet|vboxnet|utun|tun|tap|vethernet|virtualbox)/i;
@@ -102,19 +106,6 @@ function createHandler({ store, pin, secret, secure }) {
     json(res, 200, { ok: true });
   }
 
-  function sendPdf(res, doc, size, download) {
-    if (!doc.pages.length) throw new HttpError(409, 'This document has no pages');
-    const pdf = buildPdf(doc.pages.map((p) => fs.readFileSync(store.file(doc.id, p.id, 'scan'))), { title: doc.name, size });
-    const ascii = doc.name.replace(/[^\w .()-]/g, '_');
-    res.writeHead(200, {
-      'Content-Type': 'application/pdf',
-      'Content-Length': pdf.length,
-      'Cache-Control': 'no-store',
-      'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename="${ascii}.pdf"; filename*=UTF-8''${encodeURIComponent(doc.name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16))}.pdf`,
-    });
-    res.end(pdf);
-  }
-
   async function api(req, res, url) {
     const method = req.method;
     if (url.pathname === '/api/login' && method === 'POST') return login(req, res);
@@ -129,8 +120,6 @@ function createHandler({ store, pin, secret, secure }) {
       if (method === 'GET') return json(res, 200, store.get(id));
       if (method === 'PATCH') return json(res, 200, store.update(id, await readJson(req)));
       if (method === 'DELETE') { store.remove(id); return json(res, 200, { ok: true }); }
-    } else if (sub === 'pdf' && !pageId) {
-      if (method === 'GET') return sendPdf(res, store.get(id), url.searchParams.get('size') || 'letter', url.searchParams.has('download'));
     } else if (sub === 'pages' && pageId && !kind) {
       if (method === 'PUT') return json(res, 200, store.putPage(id, pageId, await readJson(req)));
       if (method === 'DELETE') return json(res, 200, store.removePage(id, pageId));
@@ -159,7 +148,7 @@ function createHandler({ store, pin, secret, secure }) {
   return async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: data:; frame-ancestors 'none'");
     try {
       const url = new URL(req.url, 'http://localhost');
       if (url.pathname.startsWith('/api/')) return await api(req, res, url);

@@ -36,14 +36,18 @@ If the page doesn't load, allow Node through the computer's firewall (on Windows
 
 ## Features
 
+- Single, batch and ID card scanning (both sides of a card on one sheet at real size)
+- Send as PDF: Letter, A4 or fit, 1/2/4 scans per sheet, optional AES-256 password
+- Copy text from scans (English OCR, on the device); library search covers it
+- Draw a signature once and place it on any page
 - Live page detection, with optional auto capture
 - Perspective correction, draggable corners with a magnifier, rotate
 - Color (removes shadows), gray, B&W and original filters
 - Multi-page documents: add, arrange, delete, re-edit from the original photo
 - Import from Photos, or use the iOS camera for full resolution
-- Share or download as PDF (Letter, A4 or fit), or share as images
+- Download the PDF, or send pages as images
 
-There is no OCR, but iOS Live Text can select text in shared images.
+The OCR engine (about 7 MB) downloads the first time you use it, then works offline.
 
 ## Options (computer mode)
 
@@ -64,4 +68,4 @@ npm test
 
 ## Credits
 
-Fonts (Anton, Bebas Neue, Cormorant Garamond, Inter) are under the SIL Open Font License; see `public/fonts/LICENSES.txt`.
+Fonts (Anton, Bebas Neue, Cormorant Garamond, Inter) are under the SIL Open Font License; see `public/fonts/LICENSES.txt`. Text recognition is [tesseract.js](https://github.com/naptha/tesseract.js) (Apache 2.0).
